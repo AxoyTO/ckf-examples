@@ -1,0 +1,314 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: proxy-config
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cluster-proxy-env
+  namespace: proxy-config
+data:
+			# REPLACE 10.152.0.0/16 with K8s Service CIDR
+  NO_PROXY: "localhost,127.0.0.1,10.152.183.1,10.152.0.0/16,.svc,.cluster.local,.kubeflow,.admin,kubernetes.default.svc,metadata-grpc-service.kubeflow,ml-pipeline.kubeflow,cache-server.kubeflow"
+  no_proxy: "localhost,127.0.0.1,10.152.183.1,10.152.0.0/16,.svc,.cluster.local,.kubeflow,.admin,kubernetes.default.svc,metadata-grpc-service.kubeflow,ml-pipeline.kubeflow,cache-server.kubeflow"
+  https_proxy: "http://squid.internal:3128"
+  HTTPS_PROXY: "http://squid.internal:3128"
+  HTTP_PROXY: "http://squid.internal:3128"
+  http_proxy: "http://squid.internal:3128"
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: sync-proxy-env
+spec:
+  background: true
+  rules:
+    - name: propagate-proxy-env
+      match:
+        any:
+          - resources:
+              kinds: ["Namespace"]
+      exclude:
+        any:
+          - resources:
+              namespaces: ["kube-system","kube-public","kube-node-lease","kyverno"]
+          - resources:
+              selector:
+                matchLabels:
+                  proxy-injection: "disabled"
+      generate:
+        apiVersion: v1
+        kind: ConfigMap
+        name: cluster-proxy-env
+        namespace: "{{request.object.metadata.name}}"
+        synchronize: true
+        clone:
+          namespace: proxy-config
+          name: cluster-proxy-env
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: inject-proxy-env
+spec:
+  background: true
+  rules:
+    # http_proxy
+    - name: add-http_proxy-if-missing
+      match: { any: [ { resources: { kinds: ["Pod"] } } ] }
+      exclude:
+        any:
+          - resources: { namespaces: ["kube-system","kube-public","kube-node-lease","kyverno"] }
+          - resources: { namespaceSelector: { matchLabels: { proxy-injection: "disabled" } } }
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value: ["CREATE","UPDATE"]
+      mutate:
+        foreach:
+          - list: "request.object.spec.containers || `[]`"
+            preconditions:
+              all:
+                - key: "{{ element.env[].name || `[]` }}"
+                  operator: AllNotIn
+                  value: ["http_proxy"]
+            patchStrategicMerge:
+              spec:
+                containers:
+                  - (name): "{{ element.name }}"
+                    env:
+                      - name: http_proxy
+                        valueFrom:
+                          configMapKeyRef: { name: cluster-proxy-env, key: http_proxy }
+          - list: "request.object.spec.initContainers || `[]`"
+            preconditions:
+              all:
+                - key: "{{ element.env[].name || `[]` }}"
+                  operator: AllNotIn
+                  value: ["http_proxy"]
+            patchStrategicMerge:
+              spec:
+                initContainers:
+                  - (name): "{{ element.name }}"
+                    env:
+                      - name: http_proxy
+                        valueFrom:
+                          configMapKeyRef: { name: cluster-proxy-env, key: http_proxy }
+
+    # HTTP_PROXY
+    - name: add-HTTP_PROXY-if-missing
+      match: { any: [ { resources: { kinds: ["Pod"] } } ] }
+      exclude:
+        any:
+          - resources: { namespaces: ["kube-system","kube-public","kube-node-lease","kyverno"] }
+          - resources: { namespaceSelector: { matchLabels: { proxy-injection: "disabled" } } }
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value: ["CREATE","UPDATE"]
+      mutate:
+        foreach:
+          - list: "request.object.spec.containers || `[]`"
+            preconditions:
+              all:
+                - key: "{{ element.env[].name || `[]` }}"
+                  operator: AllNotIn
+                  value: ["HTTP_PROXY"]
+            patchStrategicMerge:
+              spec:
+                containers:
+                  - (name): "{{ element.name }}"
+                    env:
+                      - name: HTTP_PROXY
+                        valueFrom:
+                          configMapKeyRef: { name: cluster-proxy-env, key: HTTP_PROXY }
+          - list: "request.object.spec.initContainers || `[]`"
+            preconditions:
+              all:
+                - key: "{{ element.env[].name || `[]` }}"
+                  operator: AllNotIn
+                  value: ["HTTP_PROXY"]
+            patchStrategicMerge:
+              spec:
+                initContainers:
+                  - (name): "{{ element.name }}"
+                    env:
+                      - name: HTTP_PROXY
+                        valueFrom:
+                          configMapKeyRef: { name: cluster-proxy-env, key: HTTP_PROXY }
+
+    # https_proxy
+    - name: add-https_proxy-if-missing
+      match: { any: [ { resources: { kinds: ["Pod"] } } ] }
+      exclude:
+        any:
+          - resources: { namespaces: ["kube-system","kube-public","kube-node-lease","kyverno"] }
+          - resources: { namespaceSelector: { matchLabels: { proxy-injection: "disabled" } } }
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value: ["CREATE","UPDATE"]
+      mutate:
+        foreach:
+          - list: "request.object.spec.containers || `[]`"
+            preconditions:
+              all:
+                - key: "{{ element.env[].name || `[]` }}"
+                  operator: AllNotIn
+                  value: ["https_proxy"]
+            patchStrategicMerge:
+              spec:
+                containers:
+                  - (name): "{{ element.name }}"
+                    env:
+                      - name: https_proxy
+                        valueFrom:
+                          configMapKeyRef: { name: cluster-proxy-env, key: https_proxy }
+          - list: "request.object.spec.initContainers || `[]`"
+            preconditions:
+              all:
+                - key: "{{ element.env[].name || `[]` }}"
+                  operator: AllNotIn
+                  value: ["https_proxy"]
+            patchStrategicMerge:
+              spec:
+                initContainers:
+                  - (name): "{{ element.name }}"
+                    env:
+                      - name: https_proxy
+                        valueFrom:
+                          configMapKeyRef: { name: cluster-proxy-env, key: https_proxy }
+
+    # HTTPS_PROXY
+    - name: add-HTTPS_PROXY-if-missing
+      match: { any: [ { resources: { kinds: ["Pod"] } } ] }
+      exclude:
+        any:
+          - resources: { namespaces: ["kube-system","kube-public","kube-node-lease","kyverno"] }
+          - resources: { namespaceSelector: { matchLabels: { proxy-injection: "disabled" } } }
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value: ["CREATE","UPDATE"]
+      mutate:
+        foreach:
+          - list: "request.object.spec.containers || `[]`"
+            preconditions:
+              all:
+                - key: "{{ element.env[].name || `[]` }}"
+                  operator: AllNotIn
+                  value: ["HTTPS_PROXY"]
+            patchStrategicMerge:
+              spec:
+                containers:
+                  - (name): "{{ element.name }}"
+                    env:
+                      - name: HTTPS_PROXY
+                        valueFrom:
+                          configMapKeyRef: { name: cluster-proxy-env, key: HTTPS_PROXY }
+          - list: "request.object.spec.initContainers || `[]`"
+            preconditions:
+              all:
+                - key: "{{ element.env[].name || `[]` }}"
+                  operator: AllNotIn
+                  value: ["HTTPS_PROXY"]
+            patchStrategicMerge:
+              spec:
+                initContainers:
+                  - (name): "{{ element.name }}"
+                    env:
+                      - name: HTTPS_PROXY
+                        valueFrom:
+                          configMapKeyRef: { name: cluster-proxy-env, key: HTTPS_PROXY }
+
+    # no_proxy
+    - name: add-no_proxy-if-missing
+      match: { any: [ { resources: { kinds: ["Pod"] } } ] }
+      exclude:
+        any:
+          - resources: { namespaces: ["kube-system","kube-public","kube-node-lease","kyverno"] }
+          - resources: { namespaceSelector: { matchLabels: { proxy-injection: "disabled" } } }
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value: ["CREATE","UPDATE"]
+      mutate:
+        foreach:
+          - list: "request.object.spec.containers || `[]`"
+            preconditions:
+              all:
+                - key: "{{ element.env[].name || `[]` }}"
+                  operator: AllNotIn
+                  value: ["no_proxy"]
+            patchStrategicMerge:
+              spec:
+                containers:
+                  - (name): "{{ element.name }}"
+                    env:
+                      - name: no_proxy
+                        valueFrom:
+                          configMapKeyRef: { name: cluster-proxy-env, key: no_proxy }
+          - list: "request.object.spec.initContainers || `[]`"
+            preconditions:
+              all:
+                - key: "{{ element.env[].name || `[]` }}"
+                  operator: AllNotIn
+                  value: ["no_proxy"]
+            patchStrategicMerge:
+              spec:
+                initContainers:
+                  - (name): "{{ element.name }}"
+                    env:
+                      - name: no_proxy
+                        valueFrom:
+                          configMapKeyRef: { name: cluster-proxy-env, key: no_proxy }
+
+    # NO_PROXY
+    - name: add-NO_PROXY-if-missing
+      match: { any: [ { resources: { kinds: ["Pod"] } } ] }
+      exclude:
+        any:
+          - resources: { namespaces: ["kube-system","kube-public","kube-node-lease","kyverno"] }
+          - resources: { namespaceSelector: { matchLabels: { proxy-injection: "disabled" } } }
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value: ["CREATE","UPDATE"]
+      mutate:
+        foreach:
+          - list: "request.object.spec.containers || `[]`"
+            preconditions:
+              all:
+                - key: "{{ element.env[].name || `[]` }}"
+                  operator: AllNotIn
+                  value: ["NO_PROXY"]
+            patchStrategicMerge:
+              spec:
+                containers:
+                  - (name): "{{ element.name }}"
+                    env:
+                      - name: NO_PROXY
+                        valueFrom:
+                          configMapKeyRef: { name: cluster-proxy-env, key: NO_PROXY }
+          - list: "request.object.spec.initContainers || `[]`"
+            preconditions:
+              all:
+                - key: "{{ element.env[].name || `[]` }}"
+                  operator: AllNotIn
+                  value: ["NO_PROXY"]
+            patchStrategicMerge:
+              spec:
+                initContainers:
+                  - (name): "{{ element.name }}"
+                    env:
+                      - name: NO_PROXY
+                        valueFrom:
+                          configMapKeyRef: { name: cluster-proxy-env, key: NO_PROXY }
+
